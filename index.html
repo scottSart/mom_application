@@ -1,0 +1,1464 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tuition Tracker</title>
+    <!-- 1. Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 2. Google Fonts (Inter) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- 3. Lucide Icons (currently unused but harmless) -->
+    <script src="https://unpkg.com/lucide-react@latest/dist/lucide-react.js"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .app-view {
+            display: none;
+        }
+        .app-view.active {
+            display: block;
+        }
+        #modal-backdrop {
+            transition: opacity 0.2s ease-in-out;
+        }
+        .modal-content {
+            transition: transform 0.2s ease-in-out;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #94a3b8;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #64748b;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 h-full flex flex-col">
+
+    <!-- GLOBAL STATE/CONFIG -->
+    <script>
+        const firebaseConfig = {
+          apiKey: "AIzaSyBZRG2GTBFAMHIfrFr3R8LncIYcly8EOO0",
+          authDomain: "mom-s-tuition-tracker.firebaseapp.com",
+          projectId: "mom-s-tuition-tracker",
+          storageBucket: "mom-s-tuition-tracker.firebasestorage.app",
+          messagingSenderId: "211341970452",
+          appId: "1:211341970452:web:3db5ee4efd1c414cb52b01"
+        };
+
+        window.__app_id = firebaseConfig.projectId;
+        window.__firebase_config = JSON.stringify(firebaseConfig);
+        window.__initial_auth_token = undefined;
+
+        let db, auth, userId;
+        let DB_PREFIX = '';
+
+        let studentsCol, leadsCol, batchesCol, enrollmentsCol, duesCol, paymentsCol;
+
+        let unsubscribers = [];
+
+        let allStudents = [];
+        let allBatches = [];
+        let allLeads = [];
+    </script>
+
+    <!-- HEADER -->
+    <header class="bg-white shadow-md sticky top-0">
+        <div class="max-w-4xl mx-auto px-4 py-4 flex justify-between items-center">
+            <h1 class="text-2xl font-bold text-indigo-600 flex items-center">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-7 h-7 mr-2">
+                    <path d="M12 2.25a.75.75 0 0 1 .75.75v6.52l3.22-3.22a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 1 1 1.06-1.06l3.22 3.22V3a.75.75 0 0 1 .75-.75Z" />
+                    <path d="M3.75 9.75a.75.75 0 0 1 .75.75v10.746c0 .996.81 1.806 1.805 1.806H17.7c.995 0 1.805-.81 1.805-1.806V10.5a.75.75 0 0 1 1.5 0v10.746c0 1.81-1.482 3.291-3.305 3.291H6.305c-1.823 0-3.305-1.48-3.305-3.291V10.5a.75.75 0 0 1 .75-.75Z" />
+                </svg>
+                Tuition Tracker
+            </h1>
+            <div id="auth-status" class="text-xs text-gray-500">Connecting...</div>
+        </div>
+    </header>
+
+    <!-- MAIN CONTENT -->
+    <main class="flex-1 overflow-y-auto pb-20 z-10">
+        <div class="max-w-4xl mx-auto p-4">
+
+            <!-- Dashboard -->
+            <div id="view-dashboard" class="app-view active space-y-6">
+                <div class="bg-white p-6 rounded-lg shadow-md">
+                    <h2 class="text-xl font-semibold mb-4 text-gray-800">At a Glance</h2>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div class="bg-indigo-50 p-4 rounded-lg">
+                            <h3 class="text-sm font-medium text-indigo-600">Active Students</h3>
+                            <p id="stat-active-students" class="text-3xl font-bold text-indigo-900">-</p>
+                        </div>
+                        <div class="bg-red-50 p-4 rounded-lg">
+                            <h3 class="text-sm font-medium text-red-600">Total Pending Dues</h3>
+                            <p id="stat-pending-dues" class="text-3xl font-bold text-red-900">₹ -</p>
+                        </div>
+                        <div class="bg-green-50 p-4 rounded-lg">
+                            <h3 class="text-sm font-medium text-green-600">Potential Leads</h3>
+                            <p id="stat-leads" class="text-3xl font-bold text-green-900">-</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-lg shadow-md">
+                    <h2 class="text-xl font-semibold mb-4 text-gray-800">Quick Actions</h2>
+                    <div class="flex flex-wrap gap-3">
+                        <button onclick="showView('students')" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-indigo-700 transition">Manage Students</button>
+                        <button onclick="showView('leads')" class="bg-green-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-green-700 transition">Manage Leads</button>
+                        <button onclick="showModal('modal-record-payment')" class="bg-blue-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-blue-700 transition">Record Payment</button>
+                    </div>
+                </div>
+
+                <div class="bg-white p-6 rounded-lg shadow-md">
+                    <h2 class="text-xl font-semibold mb-4 text-gray-800">Monthly Task</h2>
+                    <p class="text-gray-600 mb-4">Run this once at the start of each month to generate bills for all active students.</p>
+                    <button id="btn-generate-dues" class="bg-red-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-red-700 transition">
+                        Generate Dues for <span id="current-month-year">...</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Students -->
+            <div id="view-students" class="app-view space-y-6">
+                <div class="flex justify-between items-center">
+                    <h2 class="text-2xl font-semibold text-gray-800">Students</h2>
+                    <button onclick="showModal('modal-add-student')" class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-indigo-700 transition">Add Student</button>
+                </div>
+                <div id="student-list" class="bg-white rounded-lg shadow-md overflow-hidden">
+                    <div class="p-6 text-center text-gray-500">Loading students...</div>
+                </div>
+            </div>
+
+            <!-- Leads -->
+            <div id="view-leads" class="app-view space-y-6">
+                <div class="flex justify-between items-center">
+                    <h2 class="text-2xl font-semibold text-gray-800">Leads</h2>
+                    <button onclick="showModal('modal-add-lead')" class="bg-green-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-green-700 transition">Add Lead</button>
+                </div>
+                <div id="lead-list" class="bg-white rounded-lg shadow-md overflow-hidden">
+                    <div class="p-6 text-center text-gray-500">Loading leads...</div>
+                </div>
+            </div>
+
+            <!-- Batches -->
+            <div id="view-batches" class="app-view space-y-6">
+                <div class="flex justify-between items-center">
+                    <h2 class="text-2xl font-semibold text-gray-800">Batches (Classes)</h2>
+                    <button onclick="showModal('modal-add-batch')" class="bg-purple-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-purple-700 transition">Add Batch</button>
+                </div>
+                <div id="batch-list" class="bg-white rounded-lg shadow-md overflow-hidden">
+                    <div class="p-6 text-center text-gray-500">Loading batches...</div>
+                </div>
+            </div>
+
+            <!-- Pending Dues -->
+            <div id="view-pending-dues" class="app-view space-y-6">
+                <h2 class="text-2xl font-semibold text-gray-800">Pending Dues</h2>
+                <div id="pending-dues-list" class="bg-white rounded-lg shadow-md overflow-hidden">
+                    <div class="p-6 text-center text-gray-500">Loading pending dues...</div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- BOTTOM NAV -->
+    <nav class="fixed bottom-0 left-0 right-0 bg-white shadow-inner border-t border-gray-200">
+        <div class="max-w-4xl mx-auto px-4 py-2 flex justify-around">
+            <button onclick="showView('dashboard')" class="nav-btn flex flex-col items-center p-2 text-indigo-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+                <span class="text-xs font-medium">Home</span>
+            </button>
+            <button onclick="showView('students')" class="nav-btn flex flex-col items-center p-2 text-gray-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+                <span class="text-xs font-medium">Students</span>
+            </button>
+            <button onclick="showView('leads')" class="nav-btn flex flex-col items-center p-2 text-gray-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><line x1="19" x2="19" y1="8" y2="14"></line><line x1="22" x2="16" y1="11" y2="11"></line></svg>
+                <span class="text-xs font-medium">Leads</span>
+            </button>
+            <button onclick="showView('batches')" class="nav-btn flex flex-col items-center p-2 text-gray-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>
+                <span class="text-xs font-medium">Batches</span>
+            </button>
+            <button onclick="showView('pending-dues')" class="nav-btn flex flex-col items-center p-2 text-gray-600">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" x2="12" y1="2" y2="22"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H7"></path></svg>
+                <span class="text-xs font-medium">Dues</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- MODALS -->
+    <div id="modal-container" class="hidden">
+        <div id="modal-backdrop" class="fixed inset-0 bg-black bg-opacity-50 z-30 opacity-0" onclick="closeAllModals()"></div>
+
+        <!-- Add Student -->
+        <div id="modal-add-student"
+             class="modal-content fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2
+                    bg-white w-11/12 max-w-lg p-6 rounded-lg shadow-xl z-40 scale-95 opacity-0">
+            <!--
+              BUG FIX:
+              - Set form autocomplete="new-password"
+              - Added unique 'name' attribute to each input
+              - Set input autocomplete="new-password"
+              This combination is the strongest fix for the autofill bug.
+            -->
+            <form id="form-add-student" class="space-y-4" autocomplete="new-password">
+                <h3 class="text-xl font-semibold">Add New Student</h3>
+
+                <div>
+                    <label for="form_add_student_name"
+                           class="block text-sm font-medium text-gray-700">
+                        Student Name*
+                    </label>
+                    <input
+                        type="text"
+                        id="form_add_student_name"
+                        name="form_add_student_name"
+                        required
+                        autocomplete="new-password"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm
+                               focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    >
+                </div>
+
+                <div>
+                    <label for="form_add_student_grade"
+                           class="block text-sm font-medium text-gray-700">
+                        Grade*
+                    </label>
+                    <select
+                        id="form_add_student_grade"
+                        name="form_add_student_grade"
+                        required
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm
+                               focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    >
+                        <option value="">Select Grade</option>
+                        <option value="6">Class 6</option>
+                        <option value="7">Class 7</option>
+                        <option value="8">Class 8</option>
+                        <option value="9">Class 9</option>
+                        <option value="10">Class 10</option>
+                    </select>
+                </div>
+
+                <div>
+                    <label for="form_add_student_parent"
+                           class="block text-sm font-medium text-gray-700">
+                        Parent Name
+                    </label>
+                    <input
+                        type="text"
+                        id="form_add_student_parent"
+                        name="form_add_student_parent"
+                        autocomplete="new-password"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm
+                               focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    >
+                </div>
+
+                <div>
+                    <label for="form_add_student_phone"
+                           class="block text-sm font-medium text-gray-700">
+                        Contact Phone*
+                    </label>
+                    <input
+                        type="tel"
+                        id="form_add_student_phone"
+                        name="form_add_student_phone"
+                        required
+                        autocomplete="new-password"
+                        inputmode="tel"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm
+                               focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    >
+                </div>
+
+                <div>
+                    <label for="form_add_student_email"
+                           class="block text-sm font-medium text-gray-700">
+                        Contact Email
+                    </label>
+                    <input
+                        type="email"
+                        id="form_add_student_email"
+                        name="form_add_student_email"
+                        autocomplete="new-password"
+                        class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm
+                               focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"
+                    >
+                </div>
+
+                <div class="flex justify-end gap-3 pt-2">
+                    <button
+                        type="button"
+                        onclick="closeModal('modal-add-student')"
+                        class="bg-gray-200 text-gray-700 font-medium py-2 px-4 rounded-lg hover:bg-gray-300 transition">
+                        Cancel
+                    </button>
+                    <button
+                        type="submit"
+                        class="bg-indigo-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-indigo-700 transition">
+                        Save Student
+                    </button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Add Lead -->
+        <div id="modal-add-lead" class="modal-content fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white w-11/12 max-w-lg p-6 rounded-lg shadow-xl z-40 scale-95 opacity-0">
+            <form id="form-add-lead" class="space-y-4" autocomplete="new-password">
+                <h3 class="text-xl font-semibold">Add New Lead</h3>
+                <div>
+                    <label for="form_add_lead_name" class="block text-sm font-medium text-gray-700">Student Name*</label>
+                    <input type="text" id="form_add_lead_name" name="form_add_lead_name" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" autocomplete="new-password">
+                </div>
+                <div>
+                    <label for="form_add_lead_parent" class="block text-sm font-medium text-gray-700">Parent Name</label>
+                    <input type="text" id="form_add_lead_parent" name="form_add_lead_parent" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" autocomplete="new-password">
+                </div>
+                <div>
+                    <label for="form_add_lead_phone" class="block text-sm font-medium text-gray-700">Contact Phone*</label>
+                    <input type="tel" id="form_add_lead_phone" name="form_add_lead_phone" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" autocomplete="new-password">
+                </div>
+                <div>
+                    <label for="form_add_lead_grade" class="block text-sm font-medium text-gray-700">Grade Interested</label>
+                    <select id="form_add_lead_grade" name="form_add_lead_grade" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="">Select Grade</option>
+                        <option value="6">Class 6</option>
+                        <option value="7">Class 7</option>
+                        <option value="8">Class 8</option>
+                        <option value="9">Class 9</option>
+                        <option value="10">Class 10</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="form_add_lead_notes" class="block text-sm font-medium text-gray-700">Notes</label>
+                    <textarea id="form_add_lead_notes" name="form_add_lead_notes" rows="3" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500"></textarea>
+                </div>
+                <div class="flex justify-end gap-3 pt-2">
+                    <button type="button" onclick="closeModal('modal-add-lead')" class="bg-gray-200 text-gray-700 font-medium py-2 px-4 rounded-lg hover:bg-gray-300 transition">Cancel</button>
+                    <button type="submit" class="bg-green-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-green-700 transition">Save Lead</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Add Batch -->
+        <div id="modal-add-batch" class="modal-content fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white w-11/12 max-w-lg p-6 rounded-lg shadow-xl z-40 scale-95 opacity-0">
+            <form id="form-add-batch" class="space-y-4" autocomplete="new-password">
+                <h3 class="text-xl font-semibold">Add New Batch</h3>
+                <div>
+                    <label for="form_add_batch_grade" class="block text-sm font-medium text-gray-700">Grade*</label>
+                    <select id="form_add_batch_grade" name="form_add_batch_grade" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="">Select Grade</option>
+                        <option value="6">Class 6</option>
+                        <option value="7">Class 7</option>
+                        <option value="8">Class 8</option>
+                        <option value="9">Class 9</option>
+                        <option value="10">Class 10</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="form_add_batch_section" class="block text-sm font-medium text-gray-700">Section*</label>
+                    <select id="form_add_batch_section" name="form_add_batch_section" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="">Select Section</option>
+                        <option value="A">Section A</option>
+                        <option value="B">Section B</option>
+                        <option value="C">Section C</option>
+                    </select>
+                </div>
+                <div>
+                    <label for="form_add_batch_subject" class="block text-sm font-medium text-gray-700">Subject*</label>
+                    <input type="text" id="form_add_batch_subject" name="form_add_batch_subject" placeholder="e.g., Math, Science" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" autocomplete="new-password">
+                </div>
+                <div>
+                    <label for="form_add_batch_fee" class="block text-sm font-medium text-gray-700">Monthly Fee (in ₹)*</label>
+                    <input type="number" id="form_add_batch_fee" name="form_add_batch_fee" step="0.01" min="0" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                </div>
+                <div class="flex justify-end gap-3 pt-2">
+                    <button type="button" onclick="closeModal('modal-add-batch')" class="bg-gray-200 text-gray-700 font-medium py-2 px-4 rounded-lg hover:bg-gray-300 transition">Cancel</button>
+                    <button type="submit" class="bg-purple-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-purple-700 transition">Save Batch</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Student Details -->
+        <div id="modal-student-details" class="modal-content fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white w-11/12 max-w-lg p-6 rounded-lg shadow-xl z-40 scale-95 opacity-0">
+        </div>
+
+        <!-- Record Payment -->
+        <div id="modal-record-payment" class="modal-content fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white w-11/12 max-w-lg p-6 rounded-lg shadow-xl z-40 scale-95 opacity-0">
+            <form id="form-record-payment" class="space-y-4" autocomplete="new-password">
+                <h3 class="text-xl font-semibold">Record Payment</h3>
+
+                <div>
+                    <label for="form_pay_student_select" class="block text-sm font-medium text-gray-700">Student*</label>
+                    <select id="form_pay_student_select" name="form_pay_student_select" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                        <option value="">Select a student</option>
+                    </select>
+                </div>
+
+                <div id="pay-dues-container" class="hidden space-y-2">
+                    <label class="block text-sm font-medium text-gray-700">Pending Bill*</label>
+                    <div id="pay-dues-list" class="max-h-40 overflow-y-auto rounded-md border border-gray-300 p-2 space-y-2">
+                    </div>
+                </div>
+
+                <div id="pay-details-container" class="hidden space-y-4">
+                    <div>
+                        <label for="form_pay_amount" class="block text-sm font-medium text-gray-700">Amount*</label>
+                        <input type="number" id="form_pay_amount" name="form_pay_amount" step="0.01" min="0" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label for="form_pay_date" class="block text-sm font-medium text-gray-700">Payment Date*</label>
+                        <input type="date" id="form_pay_date" name="form_pay_date" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                    </div>
+                    <div>
+                        <label for="form_pay_method" class="block text-sm font-medium text-gray-700">Payment Method</label>
+                        <input type="text" id="form_pay_method" name="form_pay_method" placeholder="e.g., Cash, Online" class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500" autocomplete="new-password">
+                    </div>
+                    <div class="flex justify-end gap-3 pt-2">
+                        <button type="button" onclick="closeModal('modal-record-payment')" class="bg-gray-200 text-gray-700 font-medium py-2 px-4 rounded-lg hover:bg-gray-300 transition">Cancel</button>
+                        <button type="submit" class="bg-blue-600 text-white font-medium py-2 px-4 rounded-lg shadow hover:bg-blue-700 transition">Save Payment</button>
+                    </div>
+                </div>
+
+            </form>
+        </div>
+
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="fixed bottom-20 sm:bottom-10 right-10 bg-gray-900 text-white px-5 py-3 rounded-lg shadow-xl opacity-0 translate-y-10 transition-all duration-300 z-50">
+        <span id="toast-message"></span>
+    </div>
+
+    <!-- JS (Firebase + App Logic) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import {
+            getAuth,
+            signInAnonymously,
+            signInWithCustomToken,
+            onAuthStateChanged
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import {
+            getFirestore,
+            collection,
+            doc,
+            addDoc,
+            setDoc,
+            getDoc,
+            getDocs,
+            deleteDoc,
+            onSnapshot,
+            query,
+            where,
+            writeBatch,
+            runTransaction,
+            orderBy // Keep import even if not used, for potential future use
+        } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const firebaseConfigModule = JSON.parse(window.__firebase_config);
+        const app = initializeApp(firebaseConfigModule);
+        db = getFirestore(app);
+        auth = getAuth(app);
+
+        // Firestore paths must not start with a leading slash
+        DB_PREFIX = `artifacts/${window.__app_id}/public/data`;
+
+        studentsCol = collection(db, `${DB_PREFIX}/students`);
+        leadsCol = collection(db, `${DB_PREFIX}/leads`);
+        batchesCol = collection(db, `${DB_PREFIX}/batches`);
+        enrollmentsCol = collection(db, `${DB_PREFIX}/enrollments`);
+        duesCol = collection(db, `${DB_PREFIX}/monthly_dues`);
+        paymentsCol = collection(db, `${DB_PREFIX}/payments`);
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                userId = user.uid;
+                document.getElementById('auth-status').textContent = 'Connected';
+                initializeAppLogic();
+            } else {
+                try {
+                    if (window.__initial_auth_token) {
+                        await signInWithCustomToken(auth, window.__initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                } catch (error) {
+                    console.error("Firebase Auth Error:", error);
+                    document.getElementById('auth-status').textContent = 'Auth Failed';
+                }
+            }
+        });
+
+        function initializeAppLogic() {
+            const today = new Date();
+            const monthYear = today.toLocaleString('default', { month: 'long', year: 'numeric' });
+            document.getElementById('current-month-year').textContent = monthYear;
+
+            const payDateInput = document.getElementById('form_pay_date'); // FIX: Updated ID
+            if (payDateInput) {
+                payDateInput.valueAsDate = new Date();
+            }
+
+            attachNavigationListeners();
+            attachFormListeners();
+            attachRealtimeDataListeners();
+            attachClickListeners();
+        }
+
+        // VIEW NAVIGATION
+        window.showView = (viewId) => {
+            document.querySelectorAll('.app-view').forEach(view => {
+                view.classList.remove('active');
+            });
+            const activeView = document.getElementById(`view-${viewId}`);
+            if (activeView) {
+                activeView.classList.add('active');
+            }
+
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('text-indigo-600');
+                btn.classList.add('text-gray-600');
+            });
+            const activeBtn = document.querySelector(`.nav-btn[onclick="showView('${viewId}')"]`);
+            if (activeBtn) {
+                activeBtn.classList.remove('text-gray-600');
+                activeBtn.classList.add('text-indigo-600');
+            }
+        };
+
+        function attachNavigationListeners() {
+            // Reserved for any extra navigation logic if needed
+        }
+
+        // MODALS
+        window.showModal = (modalId) => {
+            const container = document.getElementById('modal-container');
+            const modal = document.getElementById(modalId);
+            const backdrop = document.getElementById('modal-backdrop');
+            if (!container || !modal || !backdrop) return;
+
+            container.classList.remove('hidden');
+
+            setTimeout(() => {
+                backdrop.classList.remove('opacity-0');
+                modal.classList.remove('opacity-0', 'scale-95');
+                modal.classList.add('opacity-100', 'scale-100');
+            }, 10);
+
+            if (modalId === 'modal-record-payment') {
+                populatePaymentStudentSelect();
+            }
+        };
+
+        window.closeModal = (modalId) => {
+            const modal = document.getElementById(modalId);
+            const backdrop = document.getElementById('modal-backdrop');
+            const container = document.getElementById('modal-container');
+            if (!modal || !backdrop || !container) return;
+
+            modal.classList.add('opacity-0', 'scale-95');
+            modal.classList.remove('opacity-100', 'scale-100');
+
+            const anyModalOpen = Array.from(document.querySelectorAll('.modal-content')).some(
+                m => m.classList.contains('opacity-100') && m.id !== modalId
+            );
+
+            if (!anyModalOpen) {
+                backdrop.classList.add('opacity-0');
+                setTimeout(() => {
+                    container.classList.add('hidden');
+                }, 200);
+            }
+
+            const form = modal.querySelector('form');
+            if (form) form.reset();
+
+            if (modalId === 'modal-record-payment') {
+                document.getElementById('pay-dues-container').classList.add('hidden');
+                document.getElementById('pay-details-container').classList.add('hidden');
+            }
+        };
+
+        window.closeAllModals = () => {
+            document.querySelectorAll('.modal-content').forEach(modal => {
+                closeModal(modal.id);
+            });
+        };
+
+        // TOAST
+        window.showToast = (message, success = true) => {
+            const toast = document.getElementById('toast');
+            const toastMessage = document.getElementById('toast-message');
+            if (!toast || !toastMessage) return;
+
+            toastMessage.textContent = message;
+            toast.classList.remove('bg-gray-900', 'bg-red-600');
+            toast.classList.add(success ? 'bg-gray-900' : 'bg-red-600');
+
+            toast.classList.remove('opacity-0', 'translate-y-10');
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-10');
+            }, 3000);
+        };
+
+        // REALTIME LISTENERS
+        function attachRealtimeDataListeners() {
+            unsubscribers.forEach(unsub => unsub());
+            unsubscribers = [];
+
+            // Students
+            const qStudents = query(studentsCol);
+            unsubscribers.push(onSnapshot(qStudents, (snapshot) => {
+                const students = [];
+                snapshot.forEach(d => students.push({ id: d.id, ...d.data() }));
+                allStudents = students;
+                renderStudentList(students);
+                renderDashboardStats();
+            }));
+
+            // Leads
+            const qLeads = query(leadsCol);
+            unsubscribers.push(onSnapshot(qLeads, (snapshot) => {
+                const leads = [];
+                snapshot.forEach(d => leads.push({ id: d.id, ...d.data() }));
+                allLeads = leads; // This was the bug, it was pushing to 'students'
+                renderLeadList(leads);
+                renderDashboardStats();
+            }));
+
+            // Batches
+            const qBatches = query(batchesCol);
+            unsubscribers.push(onSnapshot(qBatches, (snapshot) => {
+                const batches = [];
+                snapshot.forEach(d => batches.push({ id: d.id, ...d.data() }));
+                allBatches = batches;
+                renderBatchList(batches);
+            }));
+
+            // Pending dues
+            // BUG FIX: Removed orderBy('status') which crashes without an index.
+            // Sorting is handled in renderPendingDuesList.
+            const qDues = query(
+                duesCol,
+                where('status', '!=', 'paid')
+            );
+            unsubscribers.push(onSnapshot(qDues, (snapshot) => {
+                const dues = [];
+                snapshot.forEach(d => dues.push({ id: d.id, ...d.data() }));
+                renderPendingDuesList(dues);
+                renderDashboardStats(dues);
+            }));
+        }
+
+        // DASHBOARD RENDER
+        function renderDashboardStats(pendingDues) {
+            const activeStudents = allStudents.filter(s => s.status === 'active').length;
+            const activeStudentsEl = document.getElementById('stat-active-students');
+            if (activeStudentsEl) activeStudentsEl.textContent = activeStudents;
+
+            const leadsCount = allLeads.length;
+            const leadsEl = document.getElementById('stat-leads');
+            if (leadsEl) leadsEl.textContent = leadsCount;
+
+            if (pendingDues !== undefined && pendingDues !== null) {
+                const totalPending = pendingDues.reduce((sum, due) => {
+                    const totalDue = Number(due.totalDue) || 0;
+                    const amountPaid = Number(due.amountPaid) || 0;
+                    return sum + (totalDue - amountPaid);
+                }, 0);
+                const pendingEl = document.getElementById('stat-pending-dues');
+                if (pendingEl) pendingEl.textContent = `₹${totalPending.toFixed(2)}`;
+            }
+        }
+
+        // STUDENT LIST
+        function renderStudentList(students) {
+            const listEl = document.getElementById('student-list');
+            if (!listEl) return;
+
+            if (students.length === 0) {
+                listEl.innerHTML = `<div class="p-6 text-center text-gray-500">No students found. Click 'Add Student' to start.</div>`;
+                return;
+            }
+            listEl.innerHTML = students.map(s => `
+                <div class="student-item p-4 border-b border-gray-200 last:border-b-0 flex justify-between items-center">
+                    <div>
+                        <p class="font-semibold text-gray-900">${s.name}</p>
+                        <!-- FEATURE: Added Grade display -->
+                        <p class="text-sm text-gray-600">Class ${s.grade || 'N/A'} | ${s.phone || ''} | ${s.parent || ''}</p>
+                        <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            s.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
+                        }">
+                            ${s.status || 'unknown'}
+                        </span>
+                    </div>
+                    <div class="flex-shrink-0">
+                        <button data-id="${s.id}" class="btn-student-details text-indigo-600 hover:text-indigo-800 font-medium text-sm">Details</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // LEAD LIST
+        function renderLeadList(leads) {
+            const listEl = document.getElementById('lead-list');
+            if (!listEl) return;
+
+            if (leads.length === 0) {
+                listEl.innerHTML = `<div class="p-6 text-center text-gray-500">No leads found.</div>`;
+                return;
+            }
+            listEl.innerHTML = leads.map(l => `
+                <div class="lead-item p-4 border-b border-gray-200 last:border-b-0">
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <p class="font-semibold text-gray-900">${l.name}</p>
+                            <p class="text-sm text-gray-600">
+                                ${l.phone || ''} ${l.grade ? `| Interested in: Class ${l.grade}` : ''}
+                            </p>
+                        </div>
+                        <div class="flex-shrink-0 flex gap-2">
+                            <button data-id="${l.id}" class="btn-convert-lead bg-green-100 text-green-700 text-xs font-medium py-1 px-3 rounded-full hover:bg-green-200">Convert</button>
+                            <button data-id="${l.id}" class="btn-delete-lead text-red-500 hover:text-red-700">&times;</button>
+                        </div>
+                    </div>
+                    ${l.notes ? `<p class="text-sm text-gray-500 mt-2 bg-gray-50 p-2 rounded">Notes: ${l.notes}</p>` : ''}
+                </div>
+            `).join('');
+        }
+
+        // BATCH LIST
+        function renderBatchList(batches) {
+            const listEl = document.getElementById('batch-list');
+            if (!listEl) return;
+
+            if (batches.length === 0) {
+                listEl.innerHTML = `<div class="p-6 text-center text-gray-500">No batches found. Add batches for Grade 6-10.</div>`;
+                return;
+            }
+
+            batches.sort((a, b) => {
+                if (a.grade !== b.grade) return String(a.grade).localeCompare(String(b.grade), undefined, { numeric: true });
+                if (a.section !== b.section) return String(a.section).localeCompare(String(b.section));
+                return String(a.subject || '').localeCompare(String(b.subject || ''));
+            });
+
+            listEl.innerHTML = batches.map(b => `
+                <div class="batch-item p-4 border-b border-gray-200 last:border-b-0 flex justify-between items-center">
+                    <div>
+                        <p class="font-semibold text-gray-900">Class ${b.grade}-${b.section} &mdash; ${b.subject}</p>
+                        <p class="text-sm text-gray-600">Monthly Fee: <span class="font-medium">₹${Number(b.fee || 0).toFixed(2)}</span></p>
+                    </div>
+                    <div class="flex-shrink-0">
+                        <button data-id="${b.id}" class="btn-delete-batch text-red-500 hover:text-red-700 text-xl">&times;</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // PENDING DUES LIST
+        function renderPendingDuesList(dues) {
+            const listEl = document.getElementById('pending-dues-list');
+            if (!listEl) return;
+
+            if (dues.length === 0) {
+                listEl.innerHTML = `<div class="p-6 text-center text-gray-500">All dues are paid up!</div>`;
+                return;
+            }
+
+            const studentMap = new Map(allStudents.map(s => [s.id, s.name]));
+
+            dues.sort((a, b) => {
+                const nameA = studentMap.get(a.studentId) || 'Unknown';
+                const nameB = studentMap.get(b.studentId) || 'Unknown';
+                if (nameA !== nameB) return nameA.localeCompare(nameB);
+                if (a.year !== b.year) return a.year - b.year;
+                return a.month - b.month;
+            });
+
+            listEl.innerHTML = dues.map(d => {
+                const balance = (Number(d.totalDue) || 0) - (Number(d.amountPaid) || 0);
+                const studentName = studentMap.get(d.studentId) || 'Unknown Student';
+                return `
+                <div class="p-4 border-b border-gray-200 last:border-b-0">
+                    <p class="font-semibold text-gray-900">${studentName}</p>
+                    <p class="text-sm text-gray-600">Bill for: ${d.month}/${d.year} (${d.status})</p>
+                    <div class="mt-2 text-sm">
+                        <span class="font-medium">Balance:</span>
+                        <span class="font-bold text-red-600">₹${balance.toFixed(2)}</span>
+                        <span class="text-gray-500">(Total: ₹${(Number(d.totalDue) || 0).toFixed(2)}, Paid: ₹${(Number(d.amountPaid) || 0).toFixed(2)})</span>
+                    </div>
+                </div>
+            `;
+            }).join('');
+        }
+
+        // FORMS
+        function attachFormListeners() {
+            // Add Student
+            const addStudentForm = document.getElementById('form-add-student');
+            if (addStudentForm) {
+                addStudentForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+
+                    // FIX: Updated all getElementById calls to new IDs
+                    const name    = document.getElementById('form_add_student_name').value.trim();
+                    const grade   = document.getElementById('form_add_student_grade').value;
+                    const parent  = document.getElementById('form_add_student_parent').value.trim();
+                    const phone   = document.getElementById('form_add_student_phone').value.trim();
+                    const email   = document.getElementById('form_add_student_email').value.trim();
+
+                    if (!name) {
+                        showToast('Please enter the student name.', false);
+                        return;
+                    }
+                    if (!grade) {
+                        showToast('Please select a grade.', false);
+                        return;
+                    }
+                    if (!phone) {
+                        showToast('Please enter a contact phone.', false);
+                        return;
+                    }
+
+                    try {
+                        await addDoc(studentsCol, {
+                            name,
+                            grade,
+                            parent,
+                            phone,
+                            email,
+                            status: 'active',
+                            createdAt: new Date()
+                        });
+                        showToast('Student added successfully!');
+                        closeModal('modal-add-student');
+                    } catch (error) {
+                        console.error("Error adding student:", error);
+                        showToast(`Error: ${error.message}`, false);
+                    }
+                });
+            }
+
+            // Add Lead
+            const addLeadForm = document.getElementById('form-add-lead');
+            if (addLeadForm) {
+                addLeadForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    // FIX: Updated all getElementById calls to new IDs
+                    const name = document.getElementById('form_add_lead_name').value.trim();
+                    const parent = document.getElementById('form_add_lead_parent').value.trim();
+                    const phone = document.getElementById('form_add_lead_phone').value.trim();
+                    const grade = document.getElementById('form_add_lead_grade').value;
+                    const notes = document.getElementById('form_add_lead_notes').value.trim();
+
+                    try {
+                        await addDoc(leadsCol, {
+                            name, parent, phone, grade, notes, createdAt: new Date()
+                        });
+                        showToast('Lead added successfully!');
+                        closeModal('modal-add-lead');
+                    } catch (error) {
+                        console.error("Error adding lead:", error);
+                        showToast(`Error: ${error.message}`, false);
+                    }
+                });
+            }
+
+            // Add Batch
+            const addBatchForm = document.getElementById('form-add-batch');
+            if (addBatchForm) {
+                addBatchForm.addEventListener('submit', async (e) => {
+                    e.preventDefault();
+                    // FIX: Updated all getElementById calls to new IDs
+                    const grade = document.getElementById('form_add_batch_grade').value;
+                    const section = document.getElementById('form_add_batch_section').value;
+                    const subject = document.getElementById('form_add_batch_subject').value.trim();
+                    const feeVal = document.getElementById('form_add_batch_fee').value;
+                    const fee = Number(feeVal);
+
+                    if (!grade || !section || !subject || isNaN(fee) || fee <= 0) {
+                        showToast("Please enter valid batch details and a positive fee.", false);
+                        return;
+                    }
+
+                    try {
+                        await addDoc(batchesCol, {
+                            grade, section, subject, fee, createdAt: new Date()
+                        });
+                        showToast('Batch added successfully!');
+                        closeModal('modal-add-batch');
+                    } catch (error) {
+                        console.error("Error adding batch:", error);
+                        showToast(`Error: ${error.message}`, false);
+                    }
+                });
+            }
+
+            // Record Payment
+            const recordPaymentForm = document.getElementById('form-record-payment');
+            if (recordPaymentForm) {
+                recordPaymentForm.addEventListener('submit', handleRecordPayment);
+            }
+
+            // Change student in Record Payment
+            const payStudentSelect = document.getElementById('form_pay_student_select'); // FIX: Updated ID
+            if (payStudentSelect) {
+                payStudentSelect.addEventListener('change', async (e) => {
+                    const studentId = e.target.value;
+                    const duesListEl = document.getElementById('pay-dues-list');
+                    const duesContainer = document.getElementById('pay-dues-container');
+                    const detailsContainer = document.getElementById('pay-details-container');
+
+                    detailsContainer.classList.add('hidden');
+
+                    if (!studentId) {
+                        duesContainer.classList.add('hidden');
+                        duesListEl.innerHTML = '';
+                        return;
+                    }
+
+                    // BUG FIX: Removed orderBy('status')
+                    const q = query(
+                        duesCol,
+                        where('studentId', '==', studentId),
+                        where('status', '!=', 'paid')
+                    );
+                    const snapshot = await getDocs(q);
+
+                    if (snapshot.empty) {
+                        duesListEl.innerHTML = `<p class="p-2 text-gray-500">This student has no pending dues.</p>`;
+                        duesContainer.classList.remove('hidden');
+                        return;
+                    }
+
+                    const dues = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                    dues.sort((a, b) => a.year - b.year || a.month - b.month);
+
+                    duesListEl.innerHTML = dues.map(d => {
+                        const balance = (Number(d.totalDue) || 0) - (Number(d.amountPaid) || 0);
+                        return `
+                            <label class="block p-2 rounded-md hover:bg-gray-100">
+                                <input type="radio" name="due-id" value="${d.id}" data-balance="${balance.toFixed(2)}" class="mr-2 payment-due-radio">
+                                <span class="font-medium">${d.month}/${d.year}</span>
+                                <span class="text-sm">(Balance: ₹${balance.toFixed(2)})</span>
+                            </label>
+                        `;
+                    }).join('');
+                    duesContainer.classList.remove('hidden');
+                });
+            }
+        }
+
+        // CLICK LISTENERS
+        function attachClickListeners() {
+            const studentList = document.getElementById('student-list');
+            if (studentList) {
+                studentList.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('btn-student-details')) {
+                        handleShowStudentDetails(e.target.dataset.id);
+                    }
+                });
+            }
+
+            const leadList = document.getElementById('lead-list');
+            if (leadList) {
+                leadList.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('btn-convert-lead')) {
+                        handleConvertLead(e.target.dataset.id);
+                    }
+                    if (e.target.classList.contains('btn-delete-lead')) {
+                        handleDelete(leadsCol, e.target.dataset.id, 'Lead deleted');
+                    }
+                });
+            }
+
+            const batchList = document.getElementById('batch-list');
+            if (batchList) {
+                batchList.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('btn-delete-batch')) {
+                        handleDeleteBatch(e.target.dataset.id);
+                    }
+                });
+            }
+
+            const btnGenerateDues = document.getElementById('btn-generate-dues');
+            if (btnGenerateDues) {
+                btnGenerateDues.addEventListener('click', handleGenerateMonthlyDues);
+            }
+
+            const payDuesList = document.getElementById('pay-dues-list');
+            if (payDuesList) {
+                payDuesList.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('payment-due-radio')) {
+                        const balance = e.target.dataset.balance;
+                        document.getElementById('form_pay_amount').value = balance; // FIX: Updated ID
+                        document.getElementById('pay-details-container').classList.remove('hidden');
+                    }
+                });
+            }
+
+            const studentDetailsModal = document.getElementById('modal-student-details');
+            if (studentDetailsModal) {
+                studentDetailsModal.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('btn-toggle-status')) {
+                        handleToggleStudentStatus(e.target.dataset.id, e.target.dataset.status);
+                    }
+                    if (e.target.classList.contains('btn-enroll-student')) {
+                        handleEnrollStudent(e.target.dataset.id);
+                    }
+                    if (e.target.classList.contains('btn-disenroll-student')) {
+                        handleDisenrollStudent(e.target.dataset.enrollmentid);
+                    }
+                });
+            }
+        }
+
+        // GENERIC DELETE
+        async function handleDelete(collectionRef, docId, successMessage) {
+            if (!confirm('Are you sure you want to delete this? This cannot be undone.')) return;
+            try {
+                await deleteDoc(doc(collectionRef, docId));
+                showToast(successMessage);
+            } catch (error) {
+                console.error("Delete error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // DELETE BATCH WITH ENROLLMENT CHECK
+        async function handleDeleteBatch(batchId) {
+            try {
+                const q = query(enrollmentsCol, where('batchId', '==', batchId));
+                const snapshot = await getDocs(q);
+                if (!snapshot.empty) {
+                    showToast(`Cannot delete: ${snapshot.size} student(s) are enrolled in this batch.`, false);
+                    return;
+                }
+                await handleDelete(batchesCol, batchId, 'Batch deleted');
+            } catch (error) {
+                console.error("Batch delete error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // CONVERT LEAD
+        async function handleConvertLead(leadId) {
+            if (!confirm('Convert this lead to an active student?')) return;
+
+            const leadRef = doc(leadsCol, leadId);
+            const studentRef = doc(studentsCol);
+
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const leadDoc = await transaction.get(leadRef);
+                    if (!leadDoc.exists()) {
+                        throw new Error("Lead does not exist!");
+                    }
+                    const leadData = leadDoc.data();
+
+                    transaction.set(studentRef, {
+                        name: leadData.name,
+                        grade: leadData.grade || '', // FEATURE: Carry over grade
+                        parent: leadData.parent || '',
+                        phone: leadData.phone,
+                        email: leadData.email || '',
+                        status: 'active',
+                        createdAt: new Date()
+                    });
+
+                    transaction.delete(leadRef);
+                });
+                showToast('Lead converted to student!');
+                handleShowStudentDetails(studentRef.id);
+            } catch (error) {
+                console.error("Convert lead error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // STUDENT DETAILS / LEDGER
+        async function handleShowStudentDetails(studentId) {
+            const modalEl = document.getElementById('modal-student-details');
+            if (!modalEl) return;
+
+            modalEl.innerHTML = `<div class="p-6 text-center text-gray-500">Loading details...</div>`;
+            showModal('modal-student-details');
+
+            try {
+                const studentDoc = await getDoc(doc(studentsCol, studentId));
+                if (!studentDoc.exists()) throw new Error("Student not found");
+                const student = { id: studentDoc.id, ...studentDoc.data() };
+
+                const qEnroll = query(enrollmentsCol, where('studentId', '==', studentId));
+                const enrollmentsSnap = await getDocs(qEnroll);
+                const enrollments = enrollmentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+                const qDues = query(duesCol, where('studentId', '==', studentId));
+                const duesSnap = await getDocs(qDues);
+                const dues = duesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+                dues.sort((a, b) => b.year - a.year || b.month - a.month);
+
+                const qPay = query(paymentsCol, where('studentId', '==', studentId));
+                const paySnap = await getDocs(qPay);
+                const payments = paySnap.docs.map(d => ({ id: d.id, ...d.data() }));
+                payments.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+                const batchMap = new Map(allBatches.map(b => [b.id, b]));
+                let totalFee = 0;
+
+                const enrollmentsHtml = enrollments.length === 0
+                    ? `<p class="text-sm text-gray-500">Not enrolled in any batches.</p>`
+                    : enrollments.map(e => {
+                        const batch = batchMap.get(e.batchId);
+                        if (batch) {
+                            totalFee += Number(batch.fee || 0);
+                            return `
+                            <div class="flex justify-between items-center p-2 bg-gray-50 rounded-md">
+                                <p class="text-sm">${batch.subject} (Class ${batch.grade}-${batch.section}) - ₹${Number(batch.fee || 0).toFixed(2)}</p>
+                                <button data-enrollmentid="${e.id}" class="btn-disenroll-student text-red-500 text-xs font-medium">Remove</button>
+                            </div>`;
+                        }
+                        return '';
+                    }).join('');
+
+                const availableBatchesHtml = allBatches
+                    .filter(b => !enrollments.find(e => e.batchId === b.id))
+                    .map(b => `<option value="${b.id}">Class ${b.grade}-${b.section} ${b.subject} (₹${Number(b.fee || 0).toFixed(2)})</option>`)
+                    .join('');
+
+                const duesHtml = dues.length === 0
+                    ? `<p class="text-sm text-gray-500">No billing history.</p>`
+                    : dues.map(d => `
+                    <div class="p-2 border-t">
+                        <p class="font-medium">${d.month}/${d.year} - ₹${Number(d.totalDue || 0).toFixed(2)}
+                           <span class="ml-2 inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                                d.status === 'paid' ? 'bg-green-100 text-green-800' : (d.status === 'partial' ? 'bg-yellow-100 text-yellow-800' : 'bg-red-100 text-red-800')
+                           }">${d.status}</span>
+                        </p>
+                        <p class="text-sm text-gray-600">Paid: ₹${Number(d.amountPaid || 0).toFixed(2)}</p>
+                    </div>`).join('');
+
+                const paymentsHtml = payments.length === 0
+                    ? `<p class="text-sm text-gray-500">No payment history.</p>`
+                    : payments.map(p => {
+                        const dueBill = dues.find(d => d.id === p.dueId);
+                        return `
+                        <div class="p-2 border-t">
+                            <p class="font-medium">₹${Number(p.amount || 0).toFixed(2)} on ${p.date}</p>
+                            <p class="text-sm text-gray-600">${p.method || 'N/A'} (For ${dueBill ? `${dueBill.month}/${dueBill.year}` : 'N/A'} bill)</p>
+                        </div>`;
+                    }).join('');
+
+                const html = `
+                    <div class="space-y-6">
+                        <div>
+                            <div class="flex justify-between items-start">
+                                <h3 class="text-2xl font-semibold">${student.name}</h3>
+                                <button type="button" onclick="closeModal('modal-student-details')" class="text-gray-400 hover:text-gray-600">&times;</button>
+                            </div>
+                            <!-- FEATURE: Added Grade display -->
+                            <p class="text-gray-600">Class ${student.grade || 'N/A'} | ${student.phone || ''} | ${student.parent || ''}</p>
+                            <div class="mt-4 flex gap-2">
+                                <span class="inline-flex items-center rounded-full px-3 py-1 text-sm font-medium ${
+                                    student.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
+                                }">
+                                    Status: ${student.status}
+                                </span>
+                                <button data-id="${student.id}" data-status="${student.status}" class="btn-toggle-status text-xs text-indigo-600 hover:underline">
+                                    Set ${student.status === 'active' ? 'Inactive' : 'Active'}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="space-y-3">
+                            <h4 class="text-lg font-semibold border-b pb-1">Enrollments (Total: ₹${totalFee.toFixed(2)}/mo)</h4>
+                            <div class="space-y-2">${enrollmentsHtml}</div>
+                            <div class="flex gap-2 pt-2">
+                                <select id="select-enroll-batch" class="block w-full text-sm px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-indigo-500 focus:border-indigo-500">
+                                    <option value="">Enroll in new batch...</option>
+                                    ${availableBatchesHtml}
+                                </select>
+                                <button data-id="${student.id}" class="btn-enroll-student bg-indigo-600 text-white text-sm font-medium py-2 px-3 rounded-lg shadow hover:bg-indigo-700">Add</button>
+                            </div>
+                        </div>
+
+                        <div class="space-y-3">
+                            <h4 class="text-lg font-semibold border-b pb-1">Billing History</h4>
+                            <div class="max-h-48 overflow-y-auto rounded-md border">${duesHtml}</div>
+                        </div>
+
+                        <div class="space-y-3">
+                            <h4 class="text-lg font-semibold border-b pb-1">Payment History</h4>
+                            <div class="max-h-48 overflow-y-auto rounded-md border">${paymentsHtml}</div>
+                        </div>
+                    </div>
+                `;
+                modalEl.innerHTML = html;
+
+            } catch (error) {
+                console.error("Error fetching student details:", error);
+                modalEl.innerHTML = `<div class="p-6 text-center text-red-500">Error: ${error.message}</div>`;
+            }
+        }
+
+        // TOGGLE STATUS
+        async function handleToggleStudentStatus(studentId, currentStatus) {
+            const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
+            if (!confirm(`Set this student's status to '${newStatus}'?`)) return;
+
+            try {
+                await setDoc(doc(studentsCol, studentId), { status: newStatus }, { merge: true });
+                showToast('Student status updated!');
+                handleShowStudentDetails(studentId);
+            } catch (error) {
+                console.error("Status toggle error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // ENROLL
+        async function handleEnrollStudent(studentId) {
+            const select = document.getElementById('select-enroll-batch');
+            if (!select) {
+                showToast('Batch selection not found.', false);
+                return;
+            }
+            const batchId = select.value;
+            if (!batchId) {
+                showToast('Please select a batch to add.', false);
+                return;
+            }
+            try {
+                await addDoc(enrollmentsCol, {
+                    studentId,
+                    batchId,
+                    startDate: new Date().toISOString().split('T')[0]
+                });
+                showToast('Student enrolled in batch!');
+                handleShowStudentDetails(studentId);
+            } catch (error) {
+                console.error("Enrollment error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // DISENROLL
+        async function handleDisenrollStudent(enrollmentId) {
+            if (!confirm('Remove this student from this batch?')) return;
+            try {
+                const enrollDoc = await getDoc(doc(enrollmentsCol, enrollmentId));
+                if (!enrollDoc.exists()) {
+                    showToast('Enrollment not found.', false);
+                    return;
+                }
+                const studentId = enrollDoc.data().studentId;
+                await deleteDoc(doc(enrollmentsCol, enrollmentId));
+                showToast('Student disenrolled from batch.');
+                handleShowStudentDetails(studentId);
+            } catch (error) {
+                console.error("Disenrollment error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // GENERATE MONTHLY DUES
+        async function handleGenerateMonthlyDues() {
+            const today = new Date();
+            const month = today.getMonth() + 1;
+            const year = today.getFullYear();
+
+            if (!confirm(`Generate monthly dues for ${month}/${year} for all ACTIVE students? This cannot be undone.`)) return;
+
+            const btn = document.getElementById('btn-generate-dues');
+            if (!btn) return;
+
+            btn.disabled = true;
+            btn.textContent = 'Generating...';
+
+            try {
+                const qStudents = query(studentsCol, where('status', '==', 'active'));
+                const studentsSnap = await getDocs(qStudents);
+                const activeStudents = studentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+                const enrollmentsSnap = await getDocs(enrollmentsCol);
+                const allEnrollments = enrollmentsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+                const batchesSnap = await getDocs(batchesCol);
+                const batches = batchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+                const batchMap = new Map(batches.map(b => [b.id, b]));
+
+                const qDues = query(duesCol, where('month', '==', month), where('year', '==', year));
+                const duesSnap = await getDocs(qDues);
+                const existingDueMap = new Map(duesSnap.docs.map(d => [d.data().studentId, d.id]));
+
+                const batch = writeBatch(db);
+                let generatedCount = 0;
+                let skippedCount = 0;
+
+                for (const student of activeStudents) {
+                    if (existingDueMap.has(student.id)) {
+                        skippedCount++;
+                        continue;
+                    }
+
+                    const studentEnrollments = allEnrollments.filter(e => e.studentId === student.id);
+
+                    let totalDue = 0;
+                    for (const enrollment of studentEnrollments) {
+                        const batchDoc = batchMap.get(enrollment.batchId);
+                        if (batchDoc) {
+                            totalDue += Number(batchDoc.fee || 0);
+                        }
+                    }
+
+                    if (totalDue > 0) {
+                        const newDueRef = doc(duesCol);
+                        batch.set(newDueRef, {
+                            studentId: student.id,
+                            studentName: student.name,
+                            month,
+                            year,
+                            totalDue,
+                            amountPaid: 0,
+                            status: 'pending',
+                            createdAt: new Date()
+                        });
+                        generatedCount++;
+                    } else {
+                        skippedCount++;
+                    }
+                }
+
+                if (generatedCount > 0) {
+                    await batch.commit();
+                }
+
+                showToast(`Dues generated for ${generatedCount} students. ${skippedCount} skipped.`);
+
+            } catch (error) {
+                console.error("Dues generation error:", error);
+                showToast(`Error: ${error.message}`, false);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = `Generate Dues for ${month}/${year}`;
+            }
+        }
+
+        // RECORD PAYMENT
+        async function handleRecordPayment(e) {
+            e.preventDefault();
+            // FIX: Updated all getElementById calls to new IDs
+            const studentId = document.getElementById('form_pay_student_select').value;
+            const dueRadio = document.querySelector('input[name="due-id"]:checked');
+            const amountVal = document.getElementById('form_pay_amount').value;
+            const amount = Number(amountVal);
+            const date = document.getElementById('form_pay_date').value;
+            const method = document.getElementById('form_pay_method').value.trim();
+
+            if (!dueRadio) {
+                showToast('Please select a pending bill to pay.', false);
+                return;
+            }
+            if (!studentId) {
+                showToast('Please select a student.', false);
+                return;
+            }
+            if (isNaN(amount) || amount <= 0) {
+                showToast('Payment amount must be positive.', false);
+                return;
+            }
+            if (!date) {
+                showToast('Please select a payment date.', false);
+                return;
+            }
+
+            const dueId = dueRadio.value;
+            const dueRef = doc(duesCol, dueId);
+            const paymentRef = doc(paymentsCol);
+
+            try {
+                await runTransaction(db, async (transaction) => {
+                    const dueDoc = await transaction.get(dueRef);
+                    if (!dueDoc.exists()) throw new Error("Bill not found.");
+
+                    const dueData = dueDoc.data();
+                    const currentPaid = Number(dueData.amountPaid || 0);
+                    const totalDue = Number(dueData.totalDue || 0);
+                    const newAmountPaid = currentPaid + amount;
+                    const balance = totalDue - newAmountPaid;
+
+                    let newStatus = 'partial';
+                    if (balance <= 0) {
+                        newStatus = 'paid';
+                    }
+
+                    transaction.update(dueRef, {
+                        amountPaid: newAmountPaid,
+                        status: newStatus
+                    });
+
+                    transaction.set(paymentRef, {
+                        studentId,
+                        dueId,
+                        amount,
+                        date,
+                        method,
+                        createdAt: new Date()
+                    });
+                });
+
+                showToast('Payment recorded successfully!');
+                closeModal('modal-record-payment');
+
+            } catch (error) {
+                console.error("Payment error:", error);
+                showToast(`Error: ${error.message}`, false);
+            }
+        }
+
+        // POPULATE PAYMENT STUDENT SELECT
+        function populatePaymentStudentSelect() {
+            const select = document.getElementById('form_pay_student_select'); // FIX: Updated ID
+            if (!select) return;
+
+            const activeStudents = allStudents
+                .filter(s => s.status === 'active')
+                .sort((a, b) => a.name.localeCompare(b.name));
+
+            let options = '<option value="">Select a student...</option>';
+            options += activeStudents.map(s => `<option value="${s.id}">${s.name}</option>`).join('');
+            select.innerHTML = options;
+
+            const duesContainer = document.getElementById('pay-dues-container');
+            const duesListEl = document.getElementById('pay-dues-list');
+            const detailsContainer = document.getElementById('pay-details-container');
+            if (duesContainer && duesListEl && detailsContainer) {
+                duesContainer.classList.add('hidden');
+                duesListEl.innerHTML = '';
+                detailsContainer.classList.add('hidden');
+            }
+        }
+
+    </script>
+</body>
+</html>
